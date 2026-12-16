@@ -166,6 +166,9 @@ body.subdragging .subtab{cursor:grabbing}
 #toolbar{display:flex;align-items:center;gap:2px;padding:8px 14px 6px;max-width:1060px;margin:0 auto;flex-wrap:wrap}
 #toolbar>button{padding:4px 9px;border-radius:7px;font-size:13.5px;color:var(--ink-soft);font-weight:700}
 #toolbar>button:hover{background:var(--line);color:var(--ink)}
+/* B/I/U/S light up for whatever the caret is in */
+#toolbar>button.on{background:var(--accent);color:#fff}
+#toolbar>button:active{background:var(--accent);color:#fff}
 #toolbar .sep{width:1px;height:16px;background:var(--line);margin:0 6px}
 #fssize{font-size:12px;font-weight:800;color:var(--ink-soft);min-width:26px;text-align:center;padding:2px 4px;cursor:text;font-variant-numeric:tabular-nums;border-radius:5px;outline:none}
 #fssize:hover{background:var(--line);color:var(--ink)}
@@ -479,9 +482,15 @@ body.resizing-cell *{touch-action:none}
 .version-row .v-restore{display:inline-flex;align-items:center;gap:5px;padding:6px 11px;border-radius:8px;background:var(--brown-soft);color:var(--ink);font-weight:700;font-size:12.5px}
 .version-row .v-restore:hover{background:var(--accent);color:#fff}
 .item.item-sel{background:color-mix(in srgb,var(--accent) 32%,transparent);border-radius:7px;box-shadow:0 0 0 1px color-mix(in srgb,var(--accent) 45%,transparent)}
-.item.item-sel .txt{caret-color:transparent}
+/* the caret used to be hidden inside a selected line, which made it impossible to tell
+   where you were once you started typing again — it stays visible now */
+.item .txt{caret-color:var(--ink)}
+/* a line that's been locked for selection must not bring up iOS's own text-selection
+   magnifier / "Copy" bubble while you hold it */
+.item .txt[contenteditable="false"]{-webkit-touch-callout:none;-webkit-user-select:none;user-select:none}
 body.selecting-items{overflow:hidden;touch-action:none;-webkit-user-select:none;user-select:none}
 body.selecting-items .item,body.selecting-items .itemlist,body.selecting-items .txt{touch-action:none!important;-webkit-user-select:none;user-select:none}
+.item.item-sel .itemgrip{opacity:.95}
 .ideas-notepad{min-height:60vh}
 #delselbar{position:fixed;bottom:20px;left:50%;transform:translateX(-50%);z-index:80;background:var(--card);border:1px solid var(--line);box-shadow:0 6px 24px rgba(0,0,0,.16);border-radius:12px;padding:7px 8px 7px 14px;display:none;align-items:center;gap:6px;font-size:13.5px;font-weight:700}
 #delselbar .delsel-count{margin-right:4px;white-space:nowrap}
@@ -520,6 +529,9 @@ body.selecting-items .item,body.selecting-items .itemlist,body.selecting-items .
   @page{margin:14mm}
 }
 @media(max-width:560px){
+  /* the 6 dots are the only way to MOVE tasks on a phone, so give them a real tap target */
+  .item .itemgrip{left:-19px;width:19px;height:26px;top:0;opacity:.5}
+  .itemlist,.tasks-body{padding-left:21px}
   #tabtitle{font-size:26px}
   .grid{gap:9px;grid-template-columns:1fr}
   .cell{padding:9px 9px 2px}
@@ -538,10 +550,15 @@ body.selecting-items .item,body.selecting-items .itemlist,body.selecting-items .
   .sec-title{font-size:16px!important}
   .sec-title::after{width:34px;height:3px}
   /* toolbar sticks to the top after you scroll past the tabs (Google-Docs style) */
-  #toolbar{padding:6px 10px;gap:1px;justify-content:flex-start;flex-wrap:nowrap;overflow-x:auto;box-shadow:0 2px 8px rgba(0,0,0,.05)}
+  #toolbar{padding:6px 8px;gap:5px;justify-content:flex-start;flex-wrap:nowrap;overflow-x:auto;box-shadow:0 2px 8px rgba(0,0,0,.05);-webkit-overflow-scrolling:touch}
   #toolbar::-webkit-scrollbar{display:none}
-  #toolbar>button{padding:5px 6px;font-size:12.5px;flex-shrink:0}
-  #toolbar .sep{margin:0 3px}
+  /* fingers aren't mouse pointers: B/I/U/S used to sit 1px apart, so a press meant for one
+     regularly landed on its neighbour (bold coming out underlined). Proper tap targets. */
+  #toolbar>button{min-width:38px;min-height:36px;padding:6px 9px;font-size:15px;flex-shrink:0;display:inline-flex;align-items:center;justify-content:center;-webkit-tap-highlight-color:transparent}
+  #toolbar .sep{margin:0 4px}
+  /* while the keyboard is up the sticky bar scrolls away with the page, so pin it to the
+     top of what's actually visible (visualViewport) instead — see the script below */
+  body.kbd-up #toolbar{position:fixed;left:0;right:0;top:0;z-index:60;box-shadow:0 3px 12px rgba(0,0,0,.14)}
   #fssize{min-width:20px;font-size:11px}
   /* table toolbar: compact bar pinned to the bottom so it doesn't cover the table */
   #tablebar{left:0!important;right:0!important;bottom:0!important;top:auto!important;width:100%;max-width:100%;max-height:132px;border-radius:14px 14px 0 0;padding:7px 9px;gap:5px}
@@ -1711,6 +1728,9 @@ function applySelClasses(){
   document.querySelectorAll(".item").forEach(r=>{
     r.classList.toggle("item-sel",selectedIds.has(r.dataset.item));
   });
+  /* a re-render builds fresh (editable) rows, so re-apply the no-typing lock if a touch
+     selection is still live */
+  if(typeof applyTouchEditLock==="function")applyTouchEditLock();
 }
 function selectRange(container,anchorId,toRow){
   const rows=[...container.children].filter(x=>x.classList.contains("item"));
@@ -1728,6 +1748,8 @@ function selectRange(container,anchorId,toRow){
 let mdX=0,mdY=0;
 document.addEventListener("mousedown",e=>{
   if(viewer)return;
+  /* a live touch selection must survive the mouse events phones synthesize after a press */
+  if(touchSelect)return;
   const row=e.target.closest?e.target.closest(".item"):null;
   /* shift-click extends a selection from the anchor to the clicked row */
   if(row&&e.shiftKey&&itemSelAnchor){
@@ -1794,83 +1816,182 @@ document.addEventListener("pointerup",()=>{
 document.addEventListener("click",e=>{
   if(itemJustDragged){e.stopPropagation();e.preventDefault();}
 },true);
-/* ---- mobile: long-press an item, then keep dragging to select a range (no scroll) ----
-   Touch-only by design. Without the pointerType guard below, this used to also arm on an
-   ordinary mouse/trackpad click — so simply clicking near a checkbox and pausing there for
-   over a third of a second (e.g. carefully aiming the caret) would silently blur the field,
-   enter selection mode, and start swallowing the next click instead of placing the caret —
-   making it look like you could no longer click into that line to type at all. */
-let selectMode=false,lpTimer=null,lpRow=null,lpX=0,lpY=0,lpPointerId=null,dragSelecting=false;
+/* ================= mobile: touch selection of task lines =================
+   What a finger does on a task line:
+     • quick tap on the text        → caret lands exactly where you tapped, keyboard opens
+     • press and hold (350ms)       → that line is SELECTED, no keyboard, a buzz
+     • …then keep sliding up/down   → extends the selection over the lines you pass
+     • tap the text again           → selection drops, you're typing again at that spot
+     • the 6 dots on the left       → that's the only thing that MOVES tasks around
+   The keyboard used to open the instant a finger landed, because the browser focuses a
+   contenteditable on touch all by itself. There's no way to tell it "only if this turns
+   out to be a tap", so instead the line is made temporarily non-editable while the finger
+   is down and handed back (focused, with the caret placed) if the press turns out to be a
+   tap. While lines are selected they stay non-editable, which is what keeps the keyboard
+   down and stops stray characters landing in a highlighted line. */
+let selectMode=false,touchSelect=false,tapSelectMode=false,lpTimer=null,lpRow=null,lpX=0,lpY=0,dragSelecting=false,lpTxt=null,lpHeld=false;
+/* put the caret exactly where the finger came down, instead of at the end of the line */
+function placeCaretAtPoint(el,x,y){
+  try{el.focus({preventScroll:true})}catch(_){el.focus()}
+  let r=null;
+  try{
+    if(document.caretRangeFromPoint)r=document.caretRangeFromPoint(x,y);
+    else if(document.caretPositionFromPoint){const p=document.caretPositionFromPoint(x,y);if(p){r=document.createRange();r.setStart(p.offsetNode,p.offset)}}
+  }catch(_){}
+  const s=getSelection();if(!s)return;
+  if(r&&el.contains(r.startContainer)){r.collapse(true);s.removeAllRanges();s.addRange(r);return}
+  const end=document.createRange();end.selectNodeContents(el);end.collapse(false);
+  s.removeAllRanges();s.addRange(end);
+}
+/* lock/unlock typing on every task line (used while a touch selection is live) */
+function applyTouchEditLock(){
+  document.querySelectorAll('.item .txt[data-sync^="item:"]').forEach(t=>{
+    if(touchSelect){if(t.getAttribute("contenteditable")!=="false"){t.setAttribute("contenteditable","false");t.dataset.celock="1"}}
+    else if(t.dataset.celock){t.setAttribute("contenteditable","true");delete t.dataset.celock}
+  });
+}
+function unlockTouchTxt(){
+  if(lpTxt){if(lpTxt.dataset.celock==="hold"){lpTxt.setAttribute("contenteditable","true");delete lpTxt.dataset.celock}lpTxt=null}
+}
+function exitTouchSelect(){
+  selectMode=false;touchSelect=false;tapSelectMode=false;clearItemSel();hideDelSelBar();applyTouchEditLock();
+}
+const isTouchDevice=()=>window.matchMedia&&window.matchMedia("(hover:none)").matches;
 document.addEventListener("pointerdown",e=>{
   if(viewer)return;
   if(e.pointerType!=="touch")return;
+  /* start clean: a press that bails out below (the grip, a checkbox, a link) must not leave
+     the previous press's row armed, or lifting off it would type into the wrong line */
+  lpRow=null;lpHeld=false;clearTimeout(lpTimer);lpTimer=null;unlockTouchTxt();
   const row=e.target.closest?e.target.closest(".item"):null;
   if(!row){return}
   if(e.target.closest(".itemgrip")||e.target.closest(".box")||e.target.closest(".addbtn")||e.target.closest(".expand"))return;
-  lpRow=row;lpX=e.clientX;lpY=e.clientY;lpPointerId=e.pointerId;
+  if(e.target.closest("a[href]")||e.target.closest("td"))return; /* links and tables keep their own tap behaviour */
+  lpRow=row;lpX=e.clientX;lpY=e.clientY;
+  /* keep the keyboard down until we know this is a tap, not a hold (see note above) */
+  const txt=row.querySelector('.txt[data-sync^="item:"]');
+  if(txt&&!touchSelect&&document.activeElement!==txt&&txt.getAttribute("contenteditable")!=="false"){
+    txt.setAttribute("contenteditable","false");txt.dataset.celock="hold";lpTxt=txt;
+  }
   clearTimeout(lpTimer);
   lpTimer=setTimeout(()=>{
-    selectMode=true;dragSelecting=true;
+    lpTimer=null;lpHeld=true;
+    selectMode=true;touchSelect=true;dragSelecting=true;
     if(document.activeElement&&document.activeElement.blur)document.activeElement.blur();
     const s=window.getSelection&&window.getSelection();if(s&&s.removeAllRanges)s.removeAllRanges();
+    /* holding another line while some are already selected adds to the selection */
     selectedIds.add(row.dataset.item);applySelClasses();
     itemSelAnchor=row.dataset.item;
+    applyTouchEditLock();
     document.body.classList.add("selecting-items");
     if(navigator.vibrate)navigator.vibrate(18);
     updateDelSelBar();
-    /* holding picks the task up: keep moving the finger and it (or the whole selection, if
-       several are selected) follows — reorder logic lives in the drag-reorder section below */
-    const selRows=[...document.querySelectorAll(".item.item-sel")];
-    const group=selRows.length>1?selRows:[row];
-    group.forEach(r=>r.classList.add("dragging"));
-    drag={row,group,container:row.parentElement,kind:"item",moved:false,fromHold:true,startX:lpX,startY:lpY};
-    try{document.body.setPointerCapture(lpPointerId)}catch(_){}
   },350);
 });
-/* while a hold-drag is active the drag-reorder handler moves the task; here we only make
-   sure the browser doesn't also treat the finger movement as a page scroll */
+/* while the finger is still down after a hold, sliding extends the selection over the rows
+   it passes (the task itself doesn't budge — that's what the 6 dots are for) */
+function extendTouchSelection(x,y){
+  const el=document.elementFromPoint(x,y);
+  const row=el&&el.closest?el.closest(".item"):null;
+  if(!row||!itemSelAnchor)return;
+  const container=row.parentElement;
+  if(!container.querySelector(`.item[data-item="${itemSelAnchor}"]`))return; /* anchor is in another list */
+  if(selectRange(container,itemSelAnchor,row))updateDelSelBar();
+}
+/* keep scrolling (and selecting) when the finger is parked at the top/bottom edge */
+let autoScroll=null,lastTouchX=0,lastTouchY=0;
+function scrollableAncestor(el){
+  while(el&&el!==document.body){
+    if(el.scrollHeight-el.clientHeight>4){const st=getComputedStyle(el).overflowY;if(st==="auto"||st==="scroll")return el}
+    el=el.parentElement;
+  }
+  return null;
+}
+function stopAutoScroll(){if(autoScroll){clearInterval(autoScroll);autoScroll=null}}
+function tickAutoScroll(){
+  if(!dragSelecting){stopAutoScroll();return}
+  const EDGE=56,STEP=10;
+  const el=document.elementFromPoint(lastTouchX,lastTouchY);
+  const list=el?scrollableAncestor(el):null;
+  let dir=0;
+  if(list){
+    const r=list.getBoundingClientRect();
+    if(lastTouchY<r.top+EDGE&&list.scrollTop>0)dir=-1;
+    else if(lastTouchY>r.bottom-EDGE&&list.scrollTop<list.scrollHeight-list.clientHeight-1)dir=1;
+    if(dir){list.scrollTop+=dir*STEP;extendTouchSelection(lastTouchX,lastTouchY);return}
+  }
+  if(lastTouchY<EDGE)dir=-1;else if(lastTouchY>innerHeight-EDGE)dir=1;
+  if(dir){window.scrollBy(0,dir*STEP);extendTouchSelection(lastTouchX,lastTouchY)}
+}
 document.addEventListener("pointermove",e=>{
-  if(dragSelecting){e.preventDefault();return}
-  /* not yet held long enough: cancel the pending long-press if the finger moves away */
-  if(lpTimer&&(Math.abs(e.clientX-lpX)>10||Math.abs(e.clientY-lpY)>10))clearTimeout(lpTimer);
+  if(e.pointerType!=="touch")return;
+  lastTouchX=e.clientX;lastTouchY=e.clientY;
+  if(dragSelecting){
+    e.preventDefault();
+    extendTouchSelection(e.clientX,e.clientY);
+    if(!autoScroll)autoScroll=setInterval(tickAutoScroll,60);
+    return;
+  }
+  /* not held long enough yet: a finger that travels is a scroll, not a long-press */
+  if(lpTimer&&(Math.abs(e.clientX-lpX)>10||Math.abs(e.clientY-lpY)>10)){clearTimeout(lpTimer);lpTimer=null;unlockTouchTxt()}
 },{passive:false});
 /* pointer events can't stop scrolling — only a non-passive touchmove preventDefault can.
    (touch-action is fixed when the finger first lands, so the CSS class added 350ms later
-   is too late on phones; without this the whole page scrolls instead of the task moving) */
+   is too late on phones; without this the page scrolls instead of the selection growing) */
 document.addEventListener("touchmove",e=>{
-  if(dragSelecting||(drag&&drag.fromHold)){if(e.cancelable)e.preventDefault()}
+  if(dragSelecting||drag){if(e.cancelable)e.preventDefault()}
 },{passive:false});
-document.addEventListener("pointerup",()=>{
-  clearTimeout(lpTimer);
-  if(dragSelecting){dragSelecting=false;document.body.classList.remove("selecting-items");updateDelSelBar();}
+document.addEventListener("pointerup",e=>{
+  if(e.pointerType&&e.pointerType!=="touch")return;
+  clearTimeout(lpTimer);lpTimer=null;stopAutoScroll();
+  if(dragSelecting){
+    dragSelecting=false;document.body.classList.remove("selecting-items");updateDelSelBar();
+    lpTxt=null; /* the hold took over; the lock is the selection's now, not this press's */
+    return;
+  }
+  if(lpHeld){lpHeld=false;lpRow=null;return}
+  /* a plain tap: hand the line back and drop the caret where the finger was */
+  const row=lpRow;lpRow=null;
+  const txt=row?row.querySelector('.txt[data-sync^="item:"]'):null;
+  const moved=Math.abs(e.clientX-lpX)>10||Math.abs(e.clientY-lpY)>10;
+  unlockTouchTxt();
+  if(!row||!txt||moved)return;
+  if(tapSelectMode)return; /* the section's "select tasks" tool is on — the click toggles this row */
+  if(touchSelect)exitTouchSelect(); /* tapping the text always means "I want to type here" */
+  const x=e.clientX,y=e.clientY;
+  placeCaretAtPoint(txt,x,y);
+  /* iOS only opens the keyboard for a focus() it considers part of a real touch, and it
+     doesn't always count the pointerup — so if the line still isn't focused by the time the
+     click lands, try once more there */
+  pendingTapFocus={el:txt,x,y};
+});
+let pendingTapFocus=null;
+document.addEventListener("click",()=>{
+  const t=pendingTapFocus;pendingTapFocus=null;
+  if(t&&t.el.isConnected&&document.activeElement!==t.el&&!touchSelect)placeCaretAtPoint(t.el,t.x,t.y);
 });
 document.addEventListener("pointercancel",()=>{
-  clearTimeout(lpTimer);
+  clearTimeout(lpTimer);lpTimer=null;lpHeld=false;stopAutoScroll();unlockTouchTxt();
   if(dragSelecting){dragSelecting=false;document.body.classList.remove("selecting-items")}
-  if(drag&&drag.fromHold){(drag.group||[drag.row]).forEach(r=>r.classList.remove("dragging"));drag=null;renderPage()}
 });
-/* in select mode: tap an item to toggle it; tap anywhere else to exit & deselect */
+/* with lines selected, a tap anywhere that isn't a task line clears the selection */
 document.addEventListener("click",e=>{
   if(!selectMode)return;
   if(e.target.closest("#delselbar"))return; /* let the bar's own buttons work */
-  if(dragSelecting)return; /* the drag just ended; don't treat the release as a toggle */
+  if(dragSelecting)return; /* the drag just ended; don't treat the release as a tap */
   const row=e.target.closest?e.target.closest(".item"):null;
-  e.preventDefault();e.stopPropagation();
   if(row){
+    /* a long-press selection lets you tap straight back into typing (handled above); only
+       the section's own "select tasks" tool turns taps into select/deselect */
+    if(!tapSelectMode)return;
+    e.preventDefault();e.stopPropagation();
     const rid=row.dataset.item;
     if(selectedIds.has(rid))selectedIds.delete(rid);else selectedIds.add(rid);
     applySelClasses();
-    if(!selectedIds.size){
-      selectMode=false;hideDelSelBar();
-      /* the tap that clears the last selection should also start editing that line —
-         otherwise you'd have to tap once to deselect and again just to type */
-      const txt=row.querySelector(".txt");
-      if(txt)setTimeout(()=>{txt.focus();const r=document.createRange();r.selectNodeContents(txt);r.collapse(false);const sel=getSelection();sel.removeAllRanges();sel.addRange(r)},0);
-    }
-    else updateDelSelBar();
-  }else{
-    selectMode=false;clearItemSel();hideDelSelBar();
+    if(selectedIds.size)updateDelSelBar();else exitTouchSelect();
+    return;
   }
+  exitTouchSelect();
 },true);
 /* internal clipboard for selected checklist items */
 let itemClipboard=[];
@@ -1962,7 +2083,7 @@ function pasteItemsAfter(targetRow){
   if(targetRow){idx=arr.findIndex(i=>i.id===targetRow.dataset.item)}
   const fresh=itemClipboard.map(i=>{const n=JSON.parse(JSON.stringify(i));n.id=uid();return n});
   if(idx>=0)arr.splice(idx+1,0,...fresh);else arr.push(...fresh);
-  clearItemSel();hideDelSelBar();selectMode=false;renderPage();saveSoon();
+  exitTouchSelect();renderPage();saveSoon();
   /* re-highlight the pasted items */
   setTimeout(()=>{selectedIds.clear();fresh.forEach(f=>selectedIds.add(f.id));applySelClasses();updateDelSelBar()},0);
 }
@@ -2071,7 +2192,7 @@ function deleteItemsByIds(ids){
   if(S.ideas&&Array.isArray(S.ideas.groups)){
     S.ideas.groups.forEach(gr=>(gr.items||[]).forEach(it=>{removeFrom(it.items);scanSections(it.detail)}));
   }
-  clearItemSel();selectMode=false;hideDelSelBar();renderPage();saveSoon();
+  exitTouchSelect();renderPage();saveSoon();
 }
 /* Floating action bar: on a computer you can delete a selection with the Delete key,
    but on touch (iPhone) there's no key — so this bar gives a tappable Delete button.
@@ -2093,7 +2214,7 @@ function ensureDelSelBar(){
   });
   bar.querySelector("#delselx").addEventListener("click",e=>{
     e.preventDefault();e.stopPropagation();
-    clearItemSel();selectMode=false;hideDelSelBar();
+    exitTouchSelect();
   });
   return bar;
 }
@@ -2410,6 +2531,54 @@ function itemHome(id){
   });
   return out;
 }
+/* the item object for an id, from the current render if possible, otherwise by searching
+   the data (byId only holds what's on screen right now) */
+function resolveItem(id){
+  if(byId[id])return byId[id];
+  const h=itemHome(id);
+  return h?h.arr[h.idx]:null;
+}
+/* Where a task line lives, worked out from WHAT'S ON SCREEN rather than from an id lookup.
+   itemHome() finds a line by searching the data for its id, which quietly goes wrong in two
+   ways: if two lines somehow ended up sharing an id (pasted planner markup, restored data)
+   it always returns the FIRST one, and if a list's array order ever drifts from the order
+   you can see (e.g. a drag that failed to write back), the index it returns points at a
+   different row than the one you're typing in. Either way pressing Enter inserted the new
+   line a few rows away from the caret. Reading the position off the DOM can't drift from
+   what you see, and this also heals the data it finds broken (re-syncing the array to the
+   visible order, re-iding duplicates) so the glitch doesn't come back on the next keypress. */
+function itemHomeFromEl(el,id){
+  const row=el&&el.closest?el.closest(".item"):null;
+  const listEl=row&&row.closest?row.closest(".itemlist,.tasks-body"):null;
+  const listId=listEl&&listEl.dataset?listEl.dataset.list:null;
+  const arr=listId?findItemArray(listId):null;
+  if(!row||!Array.isArray(arr))return itemHome(id);
+  const rowEls=[...listEl.children].filter(x=>x.dataset&&x.dataset.dragrow==="item");
+  const domIds=rowEls.map(x=>x.dataset.item);
+  /* the row's own position among its siblings — NOT indexOf(its id), which would come back
+     as the first of a pair of rows that wrongly share one */
+  const pos=rowEls.indexOf(row);
+  if(pos<0)return itemHome(id);
+  const inSync=arr.length===domIds.length&&arr.every((it,i)=>it&&it.id===domIds[i]);
+  const unique=arr.filter(it=>it&&it.id===id).length===1&&domIds.filter(x=>x===id).length===1;
+  if(inSync&&unique)return{arr,idx:pos};
+  /* ---- heal ---- */
+  const usedObjs=new Set(),usedIds=new Set();
+  const nu=domIds.map(did=>{
+    let o=resolveItem(did);
+    if(!o)return null;
+    /* the same object (or id) showing up twice: the second one becomes its own copy */
+    if(usedObjs.has(o)||usedIds.has(o.id)){o=JSON.parse(JSON.stringify(o));o.id=uid()}
+    usedObjs.add(o);usedIds.add(o.id);
+    return o;
+  }).filter(Boolean);
+  if(!nu[pos])return itemHome(id);
+  arr.length=0;nu.forEach(o=>arr.push(o));
+  row.dataset.item=nu[pos].id;
+  if(el.dataset&&el.dataset.sync)el.dataset.sync="item:"+nu[pos].id;
+  saveSoon();
+  return{arr,idx:pos};
+}
 function ideaHome(id){for(const g of S.ideas.groups){const i=g.items.findIndex(x=>x.id===id);if(i>-1)return{arr:g.items,idx:i}}return null}
 function byId2Idea(id){for(const g of S.ideas.groups)for(const it of g.items)if(it.id===id)return it;return null}
 function curSecHost(){
@@ -2558,8 +2727,13 @@ document.addEventListener("click",e=>{
   if(gc){const gr=byId[gc.dataset.grpcolor];openPalette(gc,"sec",col=>{gr.color=col;renderPage();saveSoon()});return}
   const selmode=c("[data-selmode]");
   if(selmode){
-    if(selectMode){selectMode=false;clearItemSel();hideDelSelBar();}
-    else{selectMode=true;showToast("tap tasks to select, then use the Delete button");}
+    if(selectMode){exitTouchSelect();}
+    else{
+      selectMode=true;tapSelectMode=true;
+      /* on a phone, keep the keyboard out of the way while you're picking tasks */
+      if(isTouchDevice()){touchSelect=true;applyTouchEditLock()}
+      showToast("tap tasks to select, then use the Delete button");
+    }
     return;
   }
   const dupsec=c("[data-dupsec]");
@@ -2722,21 +2896,15 @@ document.addEventListener("keydown",e=>{
     renderAll();saveSoon();
   }
 });
+/* the item array behind a list element's data-list id. This used to walk only the tabs'
+   own sections, so lists living inside an idea (or an idea's detail sections) came back
+   null — a drag there moved the rows on screen but never reordered the data, leaving the
+   list's array in the OLD order. Everything afterwards (Enter, Backspace, paste) then
+   worked off that stale order and landed rows in the wrong place. listById() already
+   walks every home a list can have, so use it. */
 function findItemArray(listId){
   if(!listId)return null;
-  let found=null;
-  const scan=(sub)=>{
-    sub.sections.forEach(sec=>{
-      if(sec.type==="tasks"&&sec.id===listId)found=sec.items;
-      if(sec.type==="grid")sec.cells.forEach(c=>{if(c.id===listId)found=c.items});
-    });
-    if(sub.project)sub.project.detailSections.forEach(sec=>{
-      if(sec.type==="tasks"&&sec.id===listId)found=sec.items;
-      if(sec.type==="grid")sec.cells.forEach(c=>{if(c.id===listId)found=c.items});
-    });
-  };
-  S.mains.forEach(m=>m.subs.forEach(scan));
-  return found;
+  return listById(listId)||null;
 }
 /* ================= drag reorder ================= */
 let drag=null;
@@ -2756,10 +2924,6 @@ document.addEventListener("pointerdown",e=>{
 });
 document.addEventListener("pointermove",e=>{
   if(!drag)return;
-  if(drag.fromHold&&!drag.moved){
-    const dx=e.clientX-drag.startX,dy=e.clientY-drag.startY;
-    if(dx*dx+dy*dy<64)return; /* finger just wobbled while holding — still a plain hold-to-select */
-  }
   drag.moved=true;
   /* items can move BETWEEN lists (e.g. Monday -> Tuesday); other kinds stay in their container */
   if(drag.kind==="item"){
@@ -2802,11 +2966,10 @@ document.addEventListener("pointerup",()=>{
         const arr=findItemArray(listId);if(!arr)return;
         const ids=[...listEl.children].filter(x=>x.dataset&&x.dataset.dragrow==="item").map(x=>x.dataset.item);
         /* gather the item objects from anywhere (they may have come from another list) */
-        const nu=ids.map(id=>byId[id]).filter(Boolean);
+        const nu=ids.map(id=>resolveItem(id)).filter(Boolean);
         arr.length=0;nu.forEach(i=>arr.push(i));
       });
     }
-    if(drag.fromHold){clearItemSel();selectMode=false;hideDelSelBar()}
     renderPage();saveSoon();
   }
   drag=null;
@@ -2893,9 +3056,11 @@ function autoLinkItem(el){
 document.addEventListener("keydown",e=>{
   const el=e.target.closest?e.target.closest('[data-sync^="item:"]'):null;if(!el)return;
   if(e.target.closest("td"))return; /* inside a table cell — let the table handle keys */
-  const id=el.dataset.sync.split(":")[1];const home=itemHome(id);if(!home)return;
+  const id=el.dataset.sync.split(":")[1];const home=itemHomeFromEl(el,id);if(!home)return;
   const it=home.arr[home.idx];
-  const empty=el.textContent.trim()===""&&el.innerHTML.replace(/<br\/?>/gi,"")==="";
+  /* lineHasContent() ignores zero-width characters, so a line holding nothing but a style
+     tag you armed with the B button (<b>\u200B</b>) still counts as empty */
+  const empty=!lineHasContent(el.innerHTML)&&!el.querySelector("img,table");
   const rerender=()=>{if(viewer)renderViewer(sharedRef);else renderPage()};
   if(e.key==="Enter"&&!e.shiftKey){
     e.preventDefault();
@@ -2987,9 +3152,11 @@ document.addEventListener("beforeinput",e=>{
   if(e.inputType!=="deleteContentBackward")return;
   const el=e.target.closest?e.target.closest('[data-sync^="item:"]'):null;if(!el)return;
   if(e.target.closest("td"))return;
-  const id=el.dataset.sync.split(":")[1];const home=itemHome(id);if(!home)return;
+  const id=el.dataset.sync.split(":")[1];const home=itemHomeFromEl(el,id);if(!home)return;
   const it=home.arr[home.idx];
-  const empty=el.textContent.trim()===""&&el.innerHTML.replace(/<br\/?>/gi,"")==="";
+  /* lineHasContent() ignores zero-width characters, so a line holding nothing but a style
+     tag you armed with the B button (<b>\u200B</b>) still counts as empty */
+  const empty=!lineHasContent(el.innerHTML)&&!el.querySelector("img,table");
   if(!empty)return; /* let normal character deletion (and the keydown handler above) do its thing */
   const rerender=()=>{if(viewer)renderViewer(sharedRef);else renderPage()};
   if(handleItemBackspace(el,home,it,empty,rerender))e.preventDefault();
@@ -3038,12 +3205,150 @@ document.addEventListener("pointercancel",()=>{if(rz){rz.handle.classList.remove
 
 /* ================= toolbar ================= */
 let savedRange=null;
-function getRange(){const s=getSelection();return s.rangeCount?s.getRangeAt(0).cloneRange():null}
+/* ---- remembering where the caret was ----
+   On a phone, tapping a toolbar button takes focus off the text BEFORE the button's click
+   handler runs, so by the time execCommand fired there was often no selection left to
+   format — which is why bold/underline worked only some of the time. Every selection made
+   inside editable text is now remembered, and each toolbar action puts it back first. */
+let _lastSel=null;
+function editableHostOf(node){
+  if(node&&node.nodeType===3)node=node.parentElement;
+  if(!node||!node.closest)return null;
+  const h=node.closest('[contenteditable=""],[contenteditable="true"]');
+  return h&&!h.closest("#toolbar")?h:null;
+}
+function snapSelection(){
+  const s=getSelection();if(!s||!s.rangeCount)return;
+  const r=s.getRangeAt(0);
+  if(editableHostOf(r.startContainer))_lastSel={el:editableHostOf(r.startContainer),range:r.cloneRange()};
+}
+document.addEventListener("selectionchange",snapSelection);
+/* put the caret/selection back where it was in the text, re-focusing if need be */
+function restoreEditSelection(){
+  const s=getSelection();
+  const live=s&&s.rangeCount?editableHostOf(s.getRangeAt(0).startContainer):null;
+  if(live&&document.activeElement===live)return true;
+  if(!_lastSel||!_lastSel.el.isConnected||!_lastSel.el.contains(_lastSel.range.startContainer))return !!live;
+  try{
+    _lastSel.el.focus({preventScroll:true});
+    const sel=getSelection();sel.removeAllRanges();sel.addRange(_lastSel.range);
+    return true;
+  }catch(_){return !!live}
+}
+function getRange(){
+  const s=getSelection();
+  if(s.rangeCount){const r=s.getRangeAt(0);if(editableHostOf(r.startContainer))return r.cloneRange()}
+  return _lastSel?_lastSel.range.cloneRange():null;
+}
 function syncFocusedEditable(){const el=document.activeElement&&document.activeElement.closest?document.activeElement.closest("[data-sync],#noteedit"):null;if(el)el.dispatchEvent(new Event("input",{bubbles:true}))}
+/* light up B / I / U / S for whatever the caret is sitting in, so you can see the state */
+const STYLE_CMDS={bold:"b",italic:"i",underline:"u",strikeThrough:"s"};
+function updateCmdStates(){
+  document.querySelectorAll("#toolbar [data-cmd]").forEach(b=>{
+    if(!STYLE_CMDS[b.dataset.cmd])return;
+    let on=false;try{on=document.queryCommandState(b.dataset.cmd)}catch(_){}
+    b.classList.toggle("on",!!on);
+  });
+}
+document.addEventListener("selectionchange",updateCmdStates);
+/* With just a cursor (nothing selected), B should make what you type NEXT bold. Browsers
+   are meant to do that on their own but mobile ones routinely drop it, so if the command
+   didn't stick we open the tag ourselves and park the caret inside it. */
+function armStyleAtCaret(cmd){
+  const tag=STYLE_CMDS[cmd];if(!tag)return false;
+  const s=getSelection();if(!s.rangeCount||!s.isCollapsed)return false;
+  const r=s.getRangeAt(0);
+  const host=editableHostOf(r.startContainer);if(!host)return false;
+  try{
+    const el=document.createElement(tag);
+    el.appendChild(document.createTextNode("\u200B"));
+    r.insertNode(el);
+    const nr=document.createRange();nr.setStart(el.firstChild,1);nr.collapse(true);
+    s.removeAllRanges();s.addRange(nr);
+    return true;
+  }catch(_){return false}
+}
+function runCmd(cmd){
+  if(!restoreEditSelection())return;
+  const sel=getSelection();
+  const collapsed=!sel.rangeCount||sel.isCollapsed;
+  let was=false;try{was=document.queryCommandState(cmd)}catch(_){}
+  document.execCommand(cmd,false,null);
+  if(collapsed&&STYLE_CMDS[cmd]&&!was){
+    let now=false;try{now=document.queryCommandState(cmd)}catch(_){}
+    if(!now)armStyleAtCaret(cmd);
+  }
+  syncFocusedEditable();updateCmdStates();
+}
+/* Touch wiring, shared by every toolbar button: remember the selection as the finger lands,
+   act on touchend (not click), and cancel the default so the phone never blurs the text —
+   that's what keeps the keyboard up and the caret where you left it. touchstart is NOT
+   cancelled, otherwise the sideways swipe that scrolls this bar would stop working. */
+function wireToolbarTouch(btn,run){
+  let tx=0,ty=0,tracking=false;
+  btn.addEventListener("touchstart",e=>{
+    const t=e.touches[0];tx=t.clientX;ty=t.clientY;tracking=true;snapSelection();
+  },{passive:true});
+  btn.addEventListener("touchend",e=>{
+    const t=e.changedTouches[0];
+    const tap=tracking&&Math.abs(t.clientX-tx)<12&&Math.abs(t.clientY-ty)<12;
+    tracking=false;
+    if(!tap)return; /* that was a swipe along the bar, not a press */
+    if(e.cancelable)e.preventDefault(); /* no synthesized click, no blur */
+    btn._touched=Date.now();
+    run(e);
+  },{passive:false});
+}
+const touchJustRan=btn=>btn._touched&&Date.now()-btn._touched<700;
 document.querySelectorAll("#toolbar [data-cmd]").forEach(b=>{
   b.addEventListener("mousedown",e=>e.preventDefault());
-  b.addEventListener("click",()=>{document.execCommand(b.dataset.cmd,false,null);syncFocusedEditable()});
+  b.addEventListener("click",()=>{if(touchJustRan(b))return;runCmd(b.dataset.cmd)});
+  wireToolbarTouch(b,()=>runCmd(b.dataset.cmd));
 });
+/* the buttons that open their own panel still need the selection snapshot on touch */
+["colorbtn","linkbtn","tablebtn"].forEach(id=>{
+  const el=document.getElementById(id);
+  if(el)el.addEventListener("touchstart",snapSelection,{passive:true});
+});
+/* ---- keep the toolbar reachable while the keyboard is up (phones) ----
+   #toolbar is sticky, which means it sticks to the top of the PAGE — and the phone keyboard
+   shrinks the visible area and scrolls the page under it, so the bar would slide off-screen
+   exactly when you wanted to bold something. While a line is focused it becomes fixed and
+   rides the visual viewport's top edge instead, so it's always the first thing on screen. */
+(function(){
+  const tb=document.getElementById("toolbar");if(!tb)return;
+  const vv=window.visualViewport;
+  const spacer=document.createElement("div");spacer.id="toolbarspacer";
+  tb.after(spacer);
+  let kbdUp=false;
+  const onPhone=()=>window.innerWidth<=560;
+  function place(){
+    if(!kbdUp||!onPhone()){
+      document.body.classList.remove("kbd-up");
+      spacer.style.height="";tb.style.transform="";
+      return;
+    }
+    document.body.classList.add("kbd-up");
+    /* the bar leaves the flow when it goes fixed — hold its space so nothing jumps */
+    spacer.style.height=tb.offsetHeight+"px";
+    tb.style.transform="translateY("+Math.max(0,vv?vv.offsetTop:0)+"px)";
+  }
+  document.addEventListener("focusin",e=>{
+    const ed=e.target.closest&&e.target.closest('[contenteditable=""],[contenteditable="true"]');
+    if(!ed||ed.closest("#toolbar")||ed.id==="fssize")return;
+    kbdUp=true;place();
+  });
+  document.addEventListener("focusout",()=>{
+    /* a tap that moves from one line to another blurs then focuses — wait before unpinning */
+    setTimeout(()=>{
+      const a=document.activeElement;
+      if(a&&(a.isContentEditable||a.tagName==="INPUT"||a.tagName==="TEXTAREA"))return;
+      kbdUp=false;place();
+    },120);
+  });
+  if(vv){vv.addEventListener("resize",place);vv.addEventListener("scroll",place)}
+  window.addEventListener("resize",place);
+})();
 const colorbtn=document.getElementById("colorbtn");
 colorbtn.addEventListener("mousedown",e=>{e.preventDefault();savedRange=getRange()});
 colorbtn.addEventListener("click",e=>{e.stopPropagation();openPalette(colorbtn,"sec",col=>{
@@ -3099,13 +3404,19 @@ function applyFontSize(px){
   updateFsDisplay();
 }
 function stepFontSize(dir){
+  restoreEditSelection();
   const cur=currentFontSizePx()||16;
   applyFontSize(cur+dir);
 }
 /* save the selection the instant you press a size control, before focus leaves the text */
 ["fsdown","fsup"].forEach(id=>{const el=document.getElementById(id);if(el)el.addEventListener("mousedown",e=>{e.preventDefault();const s=getSelection();if(s.rangeCount&&!s.isCollapsed)savedFsRange=s.getRangeAt(0).cloneRange()})});
-document.getElementById("fsdown").addEventListener("click",()=>stepFontSize(-1));
-document.getElementById("fsup").addEventListener("click",()=>stepFontSize(1));
+document.getElementById("fsdown").addEventListener("click",function(){if(touchJustRan(this))return;stepFontSize(-1)});
+document.getElementById("fsup").addEventListener("click",function(){if(touchJustRan(this))return;stepFontSize(1)});
+/* same touch treatment as B/I/U: keep the keyboard and the caret put */
+[["fsdown",-1],["fsup",1]].forEach(([id,dir])=>{
+  const el=document.getElementById(id);
+  if(el)wireToolbarTouch(el,()=>{const s=getSelection();if(s.rangeCount&&!s.isCollapsed)savedFsRange=s.getRangeAt(0).cloneRange();stepFontSize(dir)});
+});
 /* click the number to type an exact size */
 (function(){
   const disp=document.getElementById("fssize");if(!disp)return;
@@ -3328,7 +3639,7 @@ document.addEventListener("paste",e=>{
 
 function pasteLinesIntoItem(el,lines){
   if(!lines.length)return;
-  const id=el.dataset.sync.split(":")[1];const home=itemHome(id);
+  const id=el.dataset.sync.split(":")[1];const home=itemHomeFromEl(el,id);
   if(lines.length===1||!home){document.execCommand("insertHTML",false,lines.join(" "));el.dispatchEvent(new Event("input",{bubbles:true}));return}
   /* text after the caret moves to the end of the last pasted line */
   let afterHtml="";
