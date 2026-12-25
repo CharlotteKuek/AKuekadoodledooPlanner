@@ -1723,6 +1723,31 @@ function renderItems(items,container){
   });
   markDoneChildren(container);
 }
+/* The rows tabbed in under a row — everything below it at a deeper indent, stopping at the
+   first line that comes back out to its own level */
+function childRowsOf(row){
+  const base=parseInt(row.dataset.indent||"0",10)||0;
+  const out=[];
+  let r=row.nextElementSibling;
+  while(r&&r.classList&&r.classList.contains("item")){
+    if((parseInt(r.dataset.indent||"0",10)||0)<=base)break;
+    out.push(r);r=r.nextElementSibling;
+  }
+  return out;
+}
+/* Ticking a to-do ticks the sub-tasks tabbed in under it, and unticking it clears them
+   again — they're part of the same task. Lines that aren't to-dos have no box to tick;
+   markDoneChildren() strikes those through instead. */
+function setDoneOnChildren(row,done){
+  childRowsOf(row).forEach(r=>{
+    const o=byId[r.dataset.item];
+    if(!o||o.kind!=="todo")return;
+    o.done=done;
+    r.classList.toggle("done",done);
+    const box=r.querySelector("[data-tick]");
+    if(box)box.innerHTML=done?icon("check",11):"";
+  });
+}
 /* Everything indented under a ticked to-do (its bullet points, notes, sub-tasks) reads as
    struck through too, down to the first line that comes back out to the parent's level.
    Purely a visual pass over the rows — no item's own done flag is touched, so a tick and
@@ -2701,7 +2726,7 @@ document.addEventListener("click",e=>{
   const exp=c("[data-expand]");
   if(exp){openNoteModal(exp.dataset.expand);return}
   const tick=c("[data-tick]");
-  if(tick){const o=byId[tick.dataset.tick];if(!o)return;o.done=!o.done;const row=tick.closest(".item");row.classList.toggle("done",o.done);tick.innerHTML=o.done?icon("check",11):"";markDoneChildren(row.parentElement);saveSoon();return}
+  if(tick){const o=byId[tick.dataset.tick];if(!o)return;o.done=!o.done;const row=tick.closest(".item");row.classList.toggle("done",o.done);tick.innerHTML=o.done?icon("check",11):"";setDoneOnChildren(row,o.done);markDoneChildren(row.parentElement);saveSoon();return}
   if(viewer){
     const list0=c(".itemlist");if(list0&&t===list0&&!list0.closest(".ro")){const arr=listById(list0.dataset.list);if(arr){const ni=newItem(arr.length?arr[arr.length-1].kind:"todo");arr.push(ni);pendingFocus=ni.id;/*re-render viewer*/renderViewer(sharedRef);saveSoon()}}
     return;
