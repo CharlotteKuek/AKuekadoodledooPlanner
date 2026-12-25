@@ -3229,7 +3229,9 @@ document.addEventListener("beforeinput",e=>{
   /* lineHasContent() ignores zero-width characters, so a line holding nothing but a style
      tag you armed with the B button (<b>\u200B</b>) still counts as empty */
   const empty=!lineHasContent(el.innerHTML)&&!el.querySelector("img,table");
-  if(!empty)return; /* let normal character deletion (and the keydown handler above) do its thing */
+  /* an empty line, or the caret parked right before the first character — that second case
+     is "take this line's checkbox off", which on a phone needs this fallback just as much */
+  if(!empty&&!caretAtStartOf(el))return; /* ordinary character deletion: leave it to the browser */
   const rerender=()=>{if(viewer)renderViewer(sharedRef);else renderPage()};
   if(handleItemBackspace(el,home,it,empty,rerender))e.preventDefault();
 });
@@ -4103,8 +4105,11 @@ document.addEventListener("keydown",e=>{
   }
   if(e.key==="Backspace"&&ckline){
     const txt=ckline.querySelector(".ck-txt");
-    const s=getSelection();const r=s.rangeCount?s.getRangeAt(0):null;
-    const caretAtStart=r&&r.collapsed&&r.startOffset===0&&(r.startContainer===txt||r.startContainer===txt.firstChild||(txt.firstChild===null));
+    /* "is the caret at the very start of this line?" has to be measured across the whole
+       line, not just its first node: when the text is bold (or italic, or a link) the caret
+       sits inside that tag, so the old node comparison said no and Backspace did nothing —
+       the checkbox refused to come off a styled line. */
+    const caretAtStart=txt&&caretAtStartOf(txt);
     const empty=!txt||txt.textContent.replace(/\u200B/g,"")==="";
     if(empty||caretAtStart){
       e.preventDefault();
