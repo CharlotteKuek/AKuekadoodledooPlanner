@@ -47,7 +47,8 @@ window.SUPA_KEY="sb_publishable_ZoCf6UvT8hLDSUb_yLE_7A_8-r0QJN1";
 [data-theme="dark"] .item .txt,[data-theme="dark"] .notes-body,[data-theme="dark"] .richnote,[data-theme="dark"] .idea-title,[data-theme="dark"] .idea-body,[data-theme="dark"] .tasks-body,[data-theme="dark"] .cell-name,[data-theme="dark"] .cell .item .txt{color:var(--ink)}
 /* grid day-cells: real dark cards with a coloured left accent from the pastel, not a dim wash */
 [data-theme="dark"] .cell{filter:none;background:#24222c!important;border-left:4px solid var(--cell-accent,transparent)}
-[data-theme="dark"] .cell .cell-name,[data-theme="dark"] .cell .cell-date,[data-theme="dark"] .cell .item .txt{color:var(--ink)}
+[data-theme="dark"] .cell .cell-name,[data-theme="dark"] .cell .cell-date,[data-theme="dark"] .cell .cell-dates span,[data-theme="dark"] .cell .item .txt{color:var(--ink)}
+[data-theme="dark"] .cell .cell-dates .cd-next{opacity:.62}
 /* section bodies: proper dark cards; the section colour lives in the title + a left border stripe */
 [data-theme="dark"] .tasks-body,[data-theme="dark"] .notes-body{background:var(--card);border-color:var(--line);border-left:4px solid var(--sec-ink,transparent)}
 [data-theme="dark"] .detpanel,[data-theme="dark"] .idea,[data-theme="dark"] #ideaslaunch,[data-theme="dark"] #projdet .detbtn,[data-theme="dark"] .dl-body,[data-theme="dark"] .dl-row{background:var(--card)}
@@ -391,6 +392,12 @@ img.img-selected{outline:3px solid var(--accent);outline-offset:2px}
 [data-theme="dark"] .cell-clear:hover{background:rgba(255,255,255,.08)}
 .cell-name{font-weight:700;font-size:16.5px;flex:none}
 .cell-date{font-size:11.5px;font-weight:600;color:rgba(0,0,0,.4);margin-left:6px;flex:1}
+/* two dates beside the day name: this week on top, the same day next week underneath.
+   Both together are sized to come out level with the day name, so the header row keeps
+   its height — each line is roughly half of it. */
+.cell-dates{display:flex;flex-direction:column;justify-content:center;margin-left:6px;flex:1;min-width:0}
+.cell-dates span{font-size:10.5px;font-weight:600;line-height:1.1;color:rgba(0,0,0,.4);white-space:nowrap}
+.cell-dates .cd-next{color:rgba(0,0,0,.26)}
 .itemlist{overflow-y:auto;overflow-x:hidden;flex:1;padding-right:2px;scrollbar-width:thin;cursor:text;overscroll-behavior:contain;touch-action:pan-y}
 .itemlist::-webkit-scrollbar{width:5px}
 .itemlist::-webkit-scrollbar-thumb{background:rgba(0,0,0,.13);border-radius:4px}
@@ -2298,7 +2305,8 @@ function renderGrid(sec){
     byId[c.id]=c;
     if(c.height<60)c.height=60;
     const dateStr=dateForDay(off,ci);
-    const dateTag=dateStr?`<span class="cell-date">${dateStr}</span>`:"";
+    const nextStr=dateForDay(off+1,ci); /* the same weekday, one week on */
+    const dateTag=dateStr?`<span class="cell-dates"><span class="cd-now" title="this week">${dateStr}</span><span class="cd-next" title="next week">${nextStr}</span></span>`:"";
     const cell=document.createElement("div");cell.className="cell";cell.dataset.cell=c.id;cell.style.background=c.color;cell.style.setProperty("--cell-accent",darkModeColor(c.color));
     cell.innerHTML=`<div class="cell-top"><div class="cell-name" contenteditable data-sync="cellname:${c.id}" data-ph="Name">${escHtml(c.name)}</div>${dateTag}<button class="cell-clear" data-clearcell="${c.id}" title="clear this day">${icon("eraser",12)}</button><button class="colordot" data-swatch="${c.id}" style="background:${c.color}" title="cell colour"></button></div>`;
     const list=document.createElement("div");list.className="itemlist";list.style.height=c.height+"px";list.dataset.list=c.id;
