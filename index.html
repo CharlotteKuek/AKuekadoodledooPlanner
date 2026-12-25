@@ -204,6 +204,16 @@ body.subdragging .subtab{cursor:grabbing}
 .sec-title{font-size:20px;font-weight:700;color:var(--sec-ink,var(--ink))}
 .sec-title::after{content:"";display:block;width:44px;height:4px;border-radius:4px;background:var(--sec-ink,var(--accent));margin-top:4px}
 .sec-tools{display:flex;gap:1px;margin-left:auto;opacity:0;transition:.15s}
+/* collapse arrow: unlike the other section tools this one is always visible, otherwise a
+   folded-up section would have nothing to click to open it again */
+.sec-collapse{flex-shrink:0;width:26px;height:26px;border-radius:7px;display:inline-flex;align-items:center;justify-content:center;color:var(--ink-soft);opacity:.55;transition:.15s}
+.sec-tools+.sec-collapse{margin-left:2px}
+.sec-collapse:hover{opacity:1;background:var(--line);color:var(--ink)}
+.sec-collapse svg{transition:transform .18s}
+.section.collapsed .sec-collapse svg{transform:rotate(-90deg)}
+.section.collapsed>*:not(.sec-head){display:none}
+.section.collapsed{margin-bottom:14px}
+.section.collapsed .sec-head{margin-bottom:0}
 .section:hover .sec-tools,.section:hover .draghandle{opacity:1}
 .tool{padding:5px;border-radius:7px;color:var(--ink-soft)}
 .tool:hover{background:var(--line);color:var(--ink)}
@@ -541,6 +551,7 @@ body.selecting-items .item,body.selecting-items .itemlist,body.selecting-items .
   .cell{padding:9px 9px 2px}
   #banner{height:auto;aspect-ratio:1060/150}
   .sec-tools,.igroup-tools,.idea-tools,.tabdel,.draghandle{opacity:.45}
+  .sec-collapse{width:32px;height:32px;opacity:.65}
   /* content fonts match laptop on mobile (default 15) */
   /* deadlines: reclaim space for the task name */
   .dl-row{gap:5px;padding:5px 4px}
@@ -1644,13 +1655,14 @@ function renderPage(){
   if(typeof applySelClasses==="function")applySelClasses();
 }
 function renderSection(sec){
-  const w=document.createElement("div");w.className="section";w.dataset.sec=sec.id;w.dataset.dragrow="sec";
+  const w=document.createElement("div");w.className="section"+(sec.collapsed?" collapsed":"");w.dataset.sec=sec.id;w.dataset.dragrow="sec";
   if(sec.color){w.style.setProperty("--sec-ink",sec.color);w.style.setProperty("--sec-ink-dark",darkModeColor(sec.color));const t=tintFor(sec.color);if(t){w.style.setProperty("--sec-tint",t);w.style.setProperty("--sec-border",sec.color+"33")}}
   w.innerHTML=`<div class="sec-head">
     <span class="draghandle" data-draghandle title="drag to move">${icon("grip",15)}</span>
     <button class="colordot" data-seccolor="${sec.id}" style="background:${sec.color||"var(--accent)"}" title="section colour + background"></button>
     <div class="sec-title" contenteditable data-sync="sectitle:${sec.id}" data-ph="Section name">${escHtml(sec.title)}</div>
-    <span class="sec-tools">${(sec.type==="tasks"||sec.type==="grid")?`<button class="tool" data-selmode="${sec.id}" title="select tasks to delete in a batch">${icon("check",14)}</button>`:""}<button class="tool" data-clearsec="${sec.id}" title="clear everything in this section">${icon("eraser",14)}</button><button class="tool" data-dupsec="${sec.id}" title="duplicate section">${icon("copy",14)}</button><button class="tool warn" data-delsec="${sec.id}" title="delete section">${icon("trash",14)}</button></span></div>`;
+    <span class="sec-tools">${(sec.type==="tasks"||sec.type==="grid")?`<button class="tool" data-selmode="${sec.id}" title="select tasks to delete in a batch">${icon("check",14)}</button>`:""}<button class="tool" data-clearsec="${sec.id}" title="clear everything in this section">${icon("eraser",14)}</button><button class="tool" data-dupsec="${sec.id}" title="duplicate section">${icon("copy",14)}</button><button class="tool warn" data-delsec="${sec.id}" title="delete section">${icon("trash",14)}</button></span>
+    <button class="sec-collapse" data-seccollapse="${sec.id}" title="collapse / expand this section">${icon("chevD",16)}</button></div>`;
   if(sec.type==="grid")w.appendChild(renderGrid(sec));
   if(sec.type==="tasks"){const b=document.createElement("div");b.className="tasks-body itemlist";b.dataset.list=sec.id;renderItems(sec.items,b);w.appendChild(b)}
   if(sec.type==="notes"){const d=document.createElement("div");d.className="notes-body richnote rich-host richdrop";d.contentEditable="true";d.dataset.sync="notes:"+sec.id;d.dataset.ph="Write anything — type [] for a checkbox, - for a bullet, # for a header, or use the table button. Drop in images, paste links.";d.innerHTML=sec.html||"";upgradeCheckboxes(d);w.appendChild(d)}
@@ -2727,6 +2739,18 @@ document.addEventListener("click",e=>{
   if(exp){openNoteModal(exp.dataset.expand);return}
   const tick=c("[data-tick]");
   if(tick){const o=byId[tick.dataset.tick];if(!o)return;o.done=!o.done;const row=tick.closest(".item");row.classList.toggle("done",o.done);tick.innerHTML=o.done?icon("check",11):"";setDoneOnChildren(row,o.done);markDoneChildren(row.parentElement);saveSoon();return}
+  /* fold a section down to just its title (and back) — no re-render, so nothing you were
+     typing loses focus and the page doesn't jump */
+  const colsec=c("[data-seccollapse]");
+  if(colsec){
+    const w=colsec.closest(".section");
+    const sec=byId[colsec.dataset.seccollapse];
+    const now=!(sec?sec.collapsed:w&&w.classList.contains("collapsed"));
+    if(sec)sec.collapsed=now;
+    if(w)w.classList.toggle("collapsed",now);
+    if(!viewer)saveSoon();
+    return;
+  }
   if(viewer){
     const list0=c(".itemlist");if(list0&&t===list0&&!list0.closest(".ro")){const arr=listById(list0.dataset.list);if(arr){const ni=newItem(arr.length?arr[arr.length-1].kind:"todo");arr.push(ni);pendingFocus=ni.id;/*re-render viewer*/renderViewer(sharedRef);saveSoon()}}
     return;
@@ -4490,13 +4514,14 @@ function buildSearchIndex(){
     main.subs.forEach(sub=>{
       const nav={main:main.id,sub:sub.id};
       const push=(text,loc,extra)=>{if(text&&text.trim())idx.push({text:text.trim(),loc,nav:Object.assign({},nav,extra||{})})};
-      const scanItems=(items,loc)=>items.forEach(it=>{push(stripHTML(it.html),loc);if(it.note)push(stripHTML(it.note),loc+" › note")});
+      /* every hit remembers its section, so a hit inside a collapsed one can open it */
+      const scanItems=(items,loc,sid)=>items.forEach(it=>{push(stripHTML(it.html),loc,{sec:sid});if(it.note)push(stripHTML(it.note),loc+" › note",{sec:sid})});
       const scanSec=(sec,prefix)=>{
-        push(sec.title,(prefix||"")+"section");
-        if(sec.type==="tasks")scanItems(sec.items,sec.title);
-        if(sec.type==="grid")sec.cells.forEach(c=>scanItems(c.items,sec.title+" › "+c.name));
-        if(sec.type==="notes")push(stripHTML(sec.html),sec.title);
-        if(sec.type==="deadlines")sec.rows.forEach(r=>push(stripHTML(r.html),sec.title+(r.due?" ("+fmtDue(r.due)+")":"")));
+        push(sec.title,(prefix||"")+"section",{sec:sec.id});
+        if(sec.type==="tasks")scanItems(sec.items,sec.title,sec.id);
+        if(sec.type==="grid")sec.cells.forEach(c=>scanItems(c.items,sec.title+" › "+c.name,sec.id));
+        if(sec.type==="notes")push(stripHTML(sec.html),sec.title,{sec:sec.id});
+        if(sec.type==="deadlines")sec.rows.forEach(r=>push(stripHTML(r.html),sec.title+(r.due?" ("+fmtDue(r.due)+")":""),{sec:sec.id}));
       };
       sub.sections.forEach(sec=>scanSec(sec,sub.name+" › "));
       if(sub.project)(sub.project.detailSections||[]).forEach(sec=>scanSec(sec,sub.name+" details › "));
@@ -4562,7 +4587,17 @@ function goToSearchHit(e){
   if(e.nav.main)S.activeMain=e.nav.main;
   if(e.nav.sub)S.activeSub=e.nav.sub;
   ideasView=false;detailView=null;ideaDetailView=null;deadlinesView=false;
+  /* the match may be inside a section that's folded up — open it and scroll there */
+  if(e.nav.sec){
+    let target=null;
+    eachSection(sec=>{if(sec.id===e.nav.sec)target=sec});
+    if(target&&target.collapsed){target.collapsed=false;saveSoon()}
+  }
   fixActive();renderAll();
+  if(e.nav.sec)setTimeout(()=>{
+    const el=document.querySelector(`.section[data-sec="${e.nav.sec}"]`);
+    if(el)el.scrollIntoView({block:"start",behavior:"smooth"});
+  },60);
 }
 function closeSearch(){const o=document.getElementById("searchoverlay");if(o)o.remove()}
 
