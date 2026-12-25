@@ -2112,6 +2112,19 @@ function htmlToLines(html){
   walk(tmp);flush();
   return lines;
 }
+/* A line that holds nothing but picture(s) belongs to the line above it. Browsers wrap a
+   copied image in a <div> of its own, and splitting on that wrapper is what dumped the
+   picture onto its own task row at the far left of the section instead of leaving it beside
+   the checkbox. Folding those back keeps a picture part of the task it was added to. */
+function foldImageOnlyLines(lines){
+  const out=[];
+  (lines||[]).forEach(l=>{
+    const d=document.createElement("div");d.innerHTML=l||"";
+    const onlyPicture=!!d.querySelector("img")&&d.textContent.replace(/[\u200B\s]/g,"")==="";
+    if(onlyPicture&&out.length)out[out.length-1]+=l;else out.push(l);
+  });
+  return out;
+}
 /* does this stored task html contain block wrappers / pasted planner rows that need flattening? */
 function itemHtmlNeedsRepair(html){return !!html&&/<(div|p|li|h[1-6]|ul|ol|blockquote|pre|section|article)\b|data-sync=|contenteditable/i.test(html)&&!/<table\b/i.test(html)}
 function stripBgHtml(html){
@@ -2412,11 +2425,28 @@ function positionIdeasBtn(line){
   ideasBtnEl.style.top=(r.top+r.height/2-13)+"px";
 }
 function hideIdeasBtn(){if(ideasBtnEl){ideasBtnEl.style.display="none";ideasBtnLine=null}}
+/* a caret N characters into a line, counting across every tag it's split over — so after
+   joining two lines the cursor can sit exactly at the seam (e.g. right before a picture) */
+function caretAtTextOffset(el,n){
+  const walk=document.createTreeWalker(el,NodeFilter.SHOW_TEXT,null);
+  let seen=0,node;
+  while((node=walk.nextNode())){
+    const len=node.textContent.length;
+    if(seen+len>=n){const r=document.createRange();r.setStart(node,Math.max(0,n-seen));r.collapse(true);return r}
+    seen+=len;
+  }
+  const r=document.createRange();r.selectNodeContents(el);r.collapse(n<=0);return r;
+}
 function restoreFocus(){
   if(!pendingFocus)return;
   const el=document.querySelector(`[data-sync="item:${pendingFocus}"]`);
   const caret=pendingCaret;pendingFocus=null;pendingCaret=null;
-  if(el){el.focus();const r=document.createRange();r.selectNodeContents(el);r.collapse(caret!=="start"?false:true);const s=getSelection();s.removeAllRanges();s.addRange(r)}
+  if(!el)return;
+  el.focus();
+  const s=getSelection();
+  const r=typeof caret==="number"?caretAtTextOffset(el,caret)
+    :(()=>{const x=document.createRange();x.selectNodeContents(el);x.collapse(caret!=="start"?false:true);return x})();
+  s.removeAllRanges();s.addRange(r);
 }
 /* ================= viewer (live view-only share) ================= */
 let viewerActiveSub=null;
@@ -2546,7 +2576,7 @@ function repairData(){
       if(!it)return;
       /* a task holding pasted row markup or <div>/<p> blocks → split into one task per line */
       if(itemHtmlNeedsRepair(it.html)){
-        const lines=htmlToLines(it.html);changed=true;
+        const lines=foldImageOnlyLines(htmlToLines(it.html));changed=true;
         it.html=lines[0]||"";out.push(it);
         lines.slice(1).forEach(l=>{const ni=newItem(it.kind==="header"?"text":it.kind);ni.indent=it.indent||0;ni.html=l;out.push(ni)});
       }else out.push(it);
@@ -3219,6 +3249,18 @@ function handleItemBackspace(el,home,it,empty,rerender){
     /* caret between the checkbox/bullet/header marker and non-empty text → strip the
        marker first, Notion-style, instead of doing nothing */
     if(caretAtStartOf(el)&&it.kind!=="text"){it.kind="text";it.done=false;pendingFocus=it.id;pendingCaret="start";rerender();saveSoon();return true}
+    /* caret at the very start of a plain line → join it onto the line above, which is what
+       Enter's opposite should do. Whatever you're in front of — text, or a picture — moves
+       up to sit directly to the right of the cursor, and the cursor stays on the seam. */
+    if(caretAtStartOf(el)&&home.idx>0){
+      const prev=home.arr[home.idx-1];
+      const probe=document.createElement("div");probe.innerHTML=prev.html||"";
+      const seam=probe.textContent.length;
+      prev.html=(prev.html||"")+(it.html||"");
+      home.arr.splice(home.idx,1);
+      pendingFocus=prev.id;pendingCaret=seam;
+      rerender();saveSoon();return true;
+    }
     return false;
   }
   if(it.kind!=="text"){it.kind="text";it.done=false;pendingFocus=it.id;rerender();saveSoon();return true}
@@ -3727,7 +3769,7 @@ document.addEventListener("paste",e=>{
   if(!html)return; /* plain-text paste has no styles to strip — leave it to the browser */
   e.preventDefault();
   /* pasting into a task line: one task per pasted line (Notion-style), never nested blocks */
-  if(host.matches('[data-sync^="item:"]')&&!e.target.closest("td")){pasteLinesIntoItem(host,htmlToLines(html));return}
+  if(host.matches('[data-sync^="item:"]')&&!e.target.closest("td")){pasteLinesIntoItem(host,foldImageOnlyLines(htmlToLines(html)));return}
   const tmp=document.createElement("div");tmp.innerHTML=html;
   stripPlannerChrome(tmp);
   document.execCommand("insertHTML",false,tmp.innerHTML);
@@ -4191,7 +4233,14 @@ document.addEventListener("click",e=>{
   const img=e.target.closest(".richnote img, .richdrop img, .rich-host img");
   document.querySelectorAll("img.img-selected").forEach(i=>i.classList.remove("img-selected"));
   if(!e.target.closest("#imgbar"))closeImgBar();
-  if(img){img.classList.add("img-selected");selImg=img;openImgBar(img)}
+  if(img){
+    img.classList.add("img-selected");selImg=img;openImgBar(img);
+    /* select the picture itself, the way Docs does: with a real selection around it, ⌘C,
+       ⌘X, ⌘V, Backspace and typing over it all work on it like they would on a character.
+       Without this the browser had nothing selected, so ⌘C copied nothing. */
+    const host=img.closest('[contenteditable=""],[contenteditable="true"]');
+    if(host)try{const r=document.createRange();r.selectNode(img);const s=getSelection();s.removeAllRanges();s.addRange(r)}catch(_){}
+  }
 });
 function openImgBar(img){
   closeImgBar();
@@ -4229,7 +4278,10 @@ function closeImgBar(){const b=document.getElementById("imgbar");if(b)b.remove()
 document.addEventListener("keydown",e=>{
   if(selImg&&(e.key==="Backspace"||e.key==="Delete")){
     const host=selImg.closest(".rich-host,.richnote,.richdrop");
-    e.preventDefault();selImg.remove();closeImgBar();if(host)host.dispatchEvent(new Event("input",{bubbles:true}));
+    /* stop here: the task-line Backspace handler would otherwise see the line as empty (the
+       picture is already gone by then) and strip its checkbox off as well */
+    e.preventDefault();e.stopImmediatePropagation();
+    selImg.remove();closeImgBar();if(host)host.dispatchEvent(new Event("input",{bubbles:true}));
   }
 });
 
