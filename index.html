@@ -361,6 +361,10 @@ img.img-selected{outline:3px solid var(--accent);outline-offset:2px}
 .item .blt{width:14px;flex-shrink:0;text-align:center;line-height:1.55;font-size:15px;user-select:none}
 .item .txt{flex:1;font-size:15px;min-width:0;overflow-wrap:anywhere;word-break:break-word}
 .item.done .txt{text-decoration:line-through;opacity:.5}
+/* a line tabbed in under a ticked to-do is part of that task, so it gets struck through
+   with it — its own stored state is untouched, so unticking brings it straight back */
+.item.kid-done .txt{text-decoration:line-through;opacity:.5}
+.item.kid-done .blt,.item.kid-done .box{opacity:.5}
 .item.k-header .txt{font-weight:800;font-size:15.5px;letter-spacing:.01em;margin-top:6px}
 .item[data-indent="1"]{margin-left:22px}.item[data-indent="2"]{margin-left:44px}.item[data-indent="3"]{margin-left:66px}
 .expand{flex-shrink:0;margin-top:2px;width:20px;height:20px;border-radius:6px;display:none;align-items:center;justify-content:center;color:var(--accent);background:color-mix(in srgb,var(--accent) 16%,transparent)}
@@ -1717,6 +1721,22 @@ function renderItems(items,container){
     row.innerHTML=grip+add+marker+`<div class="txt rich-host" contenteditable data-sync="item:${it.id}" data-ph="${ph}">${it.html||""}</div>`+exp;
     container.appendChild(row);
   });
+  markDoneChildren(container);
+}
+/* Everything indented under a ticked to-do (its bullet points, notes, sub-tasks) reads as
+   struck through too, down to the first line that comes back out to the parent's level.
+   Purely a visual pass over the rows — no item's own done flag is touched, so a tick and
+   an untick are symmetrical. */
+function markDoneChildren(container){
+  if(!container)return;
+  let under=-1; /* indent of the ticked to-do we're currently inside, -1 = none */
+  [...container.children].forEach(r=>{
+    if(!r.classList||!r.classList.contains("item"))return;
+    const ind=parseInt(r.dataset.indent||"0",10)||0;
+    if(under>-1&&ind>under){r.classList.add("kid-done");return}
+    r.classList.remove("kid-done");
+    under=r.classList.contains("done")?ind:-1;
+  });
 }
 /* ---- multi-select items to delete several at once ---- */
 let itemSelAnchor=null;
@@ -2681,7 +2701,7 @@ document.addEventListener("click",e=>{
   const exp=c("[data-expand]");
   if(exp){openNoteModal(exp.dataset.expand);return}
   const tick=c("[data-tick]");
-  if(tick){const o=byId[tick.dataset.tick];if(!o)return;o.done=!o.done;const row=tick.closest(".item");row.classList.toggle("done",o.done);tick.innerHTML=o.done?icon("check",11):"";saveSoon();return}
+  if(tick){const o=byId[tick.dataset.tick];if(!o)return;o.done=!o.done;const row=tick.closest(".item");row.classList.toggle("done",o.done);tick.innerHTML=o.done?icon("check",11):"";markDoneChildren(row.parentElement);saveSoon();return}
   if(viewer){
     const list0=c(".itemlist");if(list0&&t===list0&&!list0.closest(".ro")){const arr=listById(list0.dataset.list);if(arr){const ni=newItem(arr.length?arr[arr.length-1].kind:"todo");arr.push(ni);pendingFocus=ni.id;/*re-render viewer*/renderViewer(sharedRef);saveSoon()}}
     return;
@@ -3108,8 +3128,11 @@ document.addEventListener("keydown",e=>{
     }
   }else if(e.key==="Tab"){
     e.preventDefault();
-    if(e.shiftKey){if((it.indent||0)>0){it.indent--;el.closest(".item").dataset.indent=it.indent;saveSoon()}}
-    else{it.indent=Math.min(3,(it.indent||0)+1);el.closest(".item").dataset.indent=it.indent;saveSoon()}
+    const self=el.closest(".item");
+    if(e.shiftKey){if((it.indent||0)>0){it.indent--;self.dataset.indent=it.indent;saveSoon()}}
+    else{it.indent=Math.min(3,(it.indent||0)+1);self.dataset.indent=it.indent;saveSoon()}
+    /* tabbing in under a ticked to-do (or back out of it) changes what's struck through */
+    markDoneChildren(self.parentElement);
   }else if(e.key==="Backspace"){
     if(handleItemBackspace(el,home,it,empty,rerender))e.preventDefault();
   }else if(e.key==="/"&&empty){
