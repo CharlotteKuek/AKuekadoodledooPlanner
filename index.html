@@ -1737,7 +1737,7 @@ function renderItems(items,container){
     const marker=it.kind==="todo"?`<span class="box" data-tick="${it.id}">${it.done?icon("check",11):""}</span>`:it.kind==="bullet"?`<span class="blt">\u2022</span>`:"";
     const ph=it.kind==="todo"?"To-do":it.kind==="bullet"?"bullet point":it.kind==="header"?"Header":"type here";
     const exp=`<button class="expand" data-expand="${it.id}" title="open elaboration">${icon("note",13)}</button>`;
-    row.innerHTML=grip+add+marker+`<div class="txt rich-host" contenteditable data-sync="item:${it.id}" data-ph="${ph}">${it.html||""}</div>`+exp;
+    row.innerHTML=grip+add+marker+`<div class="txt rich-host richdrop" contenteditable data-sync="item:${it.id}" data-ph="${ph}">${it.html||""}</div>`+exp;
     container.appendChild(row);
   });
   markDoneChildren(container);
@@ -3691,11 +3691,26 @@ function compressImage(file,cb){
     cb(c.toDataURL("image/jpeg",0.72));};img.src=rd.result};
   rd.readAsDataURL(file);
 }
-function insertImageInto(el,dataURL){el.focus();document.execCommand("insertHTML",false,`<img class="img-block" src="${dataURL}">`);el.dispatchEvent(new Event("input",{bubbles:true}))}
+/* Where a new picture lands. On a checklist line it goes inline — on the line itself, to
+   the right of the text, the way Google Docs' "inline" setting behaves — because a task
+   and its picture are one thing. Anywhere else (an ordinary notes paragraph) it still gets
+   a line of its own, as it always has. Either way the image toolbar's inline/block/left/
+   right buttons can move it afterwards. */
+function imageWrapFor(el){
+  if(el&&el.matches&&el.matches('.txt[data-sync^="item:"]'))return "inline"; /* a task row */
+  return currentCkLine()?"inline":"block";                                   /* a [] line in notes */
+}
+function insertImageInto(el,dataURL){
+  el.focus();
+  document.execCommand("insertHTML",false,`<img class="img-${imageWrapFor(el)}" src="${dataURL}">`);
+  el.dispatchEvent(new Event("input",{bubbles:true}));
+}
 document.addEventListener("dragover",e=>{const z=e.target.closest?e.target.closest(".richdrop"):null;if(z){e.preventDefault();z.classList.add("dropglow")}});
 document.addEventListener("dragleave",e=>{const z=e.target.closest?e.target.closest(".richdrop"):null;if(z)z.classList.remove("dropglow")});
 document.addEventListener("drop",e=>{const z=e.target.closest?e.target.closest(".richdrop"):null;if(!z)return;
   e.preventDefault();z.classList.remove("dropglow");
+  /* drop it where the cursor actually was, instead of wherever the caret happened to sit */
+  if(z.isContentEditable)try{placeCaretAtPoint(z,e.clientX,e.clientY)}catch(_){}
   [...(e.dataTransfer.files||[])].forEach(f=>{if(f.type.startsWith("image/"))compressImage(f,d=>insertImageInto(z,d))});});
 document.addEventListener("paste",e=>{const z=e.target.closest?e.target.closest(".richdrop"):null;if(!z)return;
   const items=[...(e.clipboardData.items||[])].filter(i=>i.type.startsWith("image/"));
